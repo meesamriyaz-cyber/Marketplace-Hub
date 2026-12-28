@@ -6,6 +6,32 @@ import { isValidObjectId, safeEqualHex } from '../middlewares/security.js';
 const DEFAULT_TRIAL_DAYS = 7;
 const ACTIVATION_CODE_TTL_MS = 10 * 60 * 1000;
 const DEVICE_TRANSFER_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+const MAX_ACTIVATION_CODE_ATTEMPTS = 5;
+const DEVICE_LOCKOUT_MS = 15 * 60 * 1000;
+const exchangeFailureMap = new Map();
+
+function getLockKey(productId, deviceId) {
+  return `${productId}:${deviceId}`;
+}
+
+function isDeviceLocked(key, nowMs = Date.now()) {
+  const entry = exchangeFailureMap.get(key);
+  if (!entry) return false;
+  if (entry.resetAt <= nowMs) {
+    exchangeFailureMap.delete(key);
+    return false;
+  }
+  return entry.count >= MAX_ACTIVATION_CODE_ATTEMPTS;
+}
+
+function recordDeviceFailure(key, nowMs = Date.now()) {
+  const existing = exchangeFailureMap.get(key);
+  if (!existing || existing.resetAt <= nowMs) {
+    exchangeFailureMap.set(key, { count: 1, resetAt: nowMs + DEVICE_LOCKOUT_MS });
+    return;
+  }
+  existing.count += 1;
+}
 
 async function getApp(req) {
   const productId = req.body?.productId || req.query?.productId;
@@ -93,6 +119,7 @@ export const createActivationCode = async (req, res, next) => {
     license.activationCodeHash = hashSecret(code);
     license.activationCodeExpiresAt = new Date(now.getTime() + ACTIVATION_CODE_TTL_MS);
     license.activationCodeConsumedAt = null;
+    license.activationCodeAttempts = 0;
     await license.save();
 
     return res.json({
@@ -143,12 +170,20 @@ export const exchangeActivationCode = async (req, res, next) => {
       });
     }
 
+    const lockKey = getLockKey(productId, deviceId);
+    if (isDeviceLocked(lockKey)) {
+      return res.status(429).json({
+        error: 'Too many failed activation attempts for this device. Please wait 15 minutes.'
+      });
+    }
+
     const license = await License.findOne({
       productId,
       activationCodeHash: hashSecret(code)
     });
 
     if (!license) {
+      recordDeviceFailure(lockKey);
       return res.status(401).json({
         error: 'Invalid activation code'
       });
@@ -156,11 +191,23 @@ export const exchangeActivationCode = async (req, res, next) => {
 
     const now = new Date();
 
+    if ((license.activationCodeAttempts || 0) >= MAX_ACTIVATION_CODE_ATTEMPTS) {
+      license.activationCodeHash = null;
+      license.activationCodeExpiresAt = null;
+      await license.save();
+      return res.status(429).json({
+        error: 'Activation code locked due to too many failed attempts. Please generate a new code.'
+      });
+    }
+
     if (
       license.activationCodeConsumedAt ||
       !license.activationCodeExpiresAt ||
       license.activationCodeExpiresAt <= now
     ) {
+      license.activationCodeAttempts = (license.activationCodeAttempts || 0) + 1;
+      await license.save();
+      recordDeviceFailure(lockKey);
       return res.status(401).json({
         error: 'Activation code expired or already used'
       });
@@ -176,10 +223,15 @@ export const exchangeActivationCode = async (req, res, next) => {
       license.deviceId &&
       license.deviceId !== deviceId
     ) {
+      license.activationCodeAttempts = (license.activationCodeAttempts || 0) + 1;
+      await license.save();
+      recordDeviceFailure(lockKey);
       return res.status(409).json({
         error: 'License is already activated on another device'
       });
     }
+
+    exchangeFailureMap.delete(lockKey);
 
     const deviceSecret = crypto.randomBytes(32).toString('hex');
 
@@ -197,6 +249,8 @@ export const exchangeActivationCode = async (req, res, next) => {
     license.activationCodeHash = null;
 
     license.activationCodeExpiresAt = null;
+
+    license.activationCodeAttempts = 0;
 
     license.lastValidatedAt = now;
 

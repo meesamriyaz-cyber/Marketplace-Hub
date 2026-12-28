@@ -59,8 +59,7 @@ export default function AppPackageReveal({ product, open, onClose, onAddToCart, 
   const border = light ? '#ddd5c7' : '#2b313a';
   const green = light ? '#4f8067' : SITE_GREEN;
   const isCloudKitchen = String(product.name || '').toLowerCase() === 'cloud kitchen';
-  // Cloud Kitchen is not downloadable yet. Never route it to the legacy demo-app URL.
-  const downloadReady = Boolean(isApp && !isCloudKitchen && product.app?.downloadEnabled && isSafeHttpUrl(product.app?.downloadUrl));
+  const downloadReady = Boolean(isApp && product.app?.downloadEnabled && isSafeHttpUrl(product.app?.downloadUrl));
 
   const licenseStatus = license?.status;
   const isOwned = licenseStatus === 'active';
@@ -176,7 +175,7 @@ export default function AppPackageReveal({ product, open, onClose, onAddToCart, 
 
                   {transferConfirm && <div className="mt-5 rounded-2xl border p-5" style={{ borderColor: 'rgba(211,168,63,.5)', background: light ? '#f7f1e4' : '#211d15' }}>
                     <div className="text-sm font-black">Transfer license to a new device?</div>
-                    <p className="mt-2 text-xs leading-5" style={{ color: muted }}>This will immediately deactivate Cloud Kitchen on your current device. After transfer, generate a new activation code and enter it on the new computer.</p>
+                    <p className="mt-2 text-xs leading-5" style={{ color: muted }}>This will immediately deactivate {product.name || 'the application'} on your current device. After transfer, generate a new activation code and enter it on the new computer.</p>
                     <div className="mt-4 flex flex-wrap gap-3">
                       <button type="button" onClick={() => setTransferConfirm(false)} disabled={transferring} className="rounded-full border px-4 py-2.5 text-xs font-bold" style={{ borderColor: border, color: text }}>Cancel</button>
                       <button type="button" onClick={transferDevice} disabled={transferring} className="rounded-full px-4 py-2.5 text-xs font-bold disabled:opacity-50" style={{ background: accent, color: '#201b10' }}>{transferring ? 'Transferring...' : 'Transfer License'}</button>
@@ -189,7 +188,7 @@ export default function AppPackageReveal({ product, open, onClose, onAddToCart, 
                       <div className="rounded-xl border px-4 py-2.5 font-mono text-xl font-black tracking-[.2em]" style={{ borderColor: 'rgba(169,208,184,.32)', background: panel, color: text }}>{activation.code}</div>
                       <button type="button" onClick={copyCode} className="inline-flex items-center gap-2 rounded-full border px-4 py-2.5 text-xs font-bold" style={{ borderColor: border, background: panelSoft, color: text }}><Copy className="size-4" />Copy</button>
                     </div>
-                    <div className="mt-2 text-xs" style={{ color: muted }}>Enter this code in Cloud Kitchen during first-run setup. The code is valid for 10 minutes.</div>
+                    <div className="mt-2 text-xs" style={{ color: muted }}>Enter this code in {product.name || 'the application'} during first-run setup. The code is valid for 10 minutes.</div>
                   </div>}
 
                   <div className="mt-8 flex flex-wrap items-end gap-4 border-t pt-7" style={{ borderColor: border }}>

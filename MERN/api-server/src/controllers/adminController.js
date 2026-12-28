@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { Product } from '../models/Product.js';
 import { User } from '../models/User.js';
 import { Order } from '../models/Order.js';
+import { License } from '../models/License.js';
 import { isValidHttpUrl, isValidObjectId } from '../middlewares/security.js';
 
 const SALT_ROUNDS = 12;
@@ -193,5 +194,119 @@ export const reports = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 export const listOrders = async (_req, res, next) => { try { res.json(await Order.find().sort({ createdAt: -1 }).lean()); } catch (err) { next(err); } };
-export const getOrder = async (req, res, next) => { try { const order = await Order.findById(req.params.id).lean(); if (!order) return res.status(404).json({ error: 'Order not found' }); res.json(order); } catch (err) { next(err); } };
-export const cancelOrder = async (req, res, next) => { try { const order = await Order.findById(req.params.id); if (!order) return res.status(404).json({ error: 'Order not found' }); if (order.status !== 'pending') return res.status(400).json({ error: 'Only pending orders can be cancelled from Admin.' }); order.status = 'cancelled'; await order.save(); res.json(order); } catch (err) { next(err); } };
+export const getOrder = async (req, res, next) => { try { if (!isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid order ID' }); const order = await Order.findById(req.params.id).lean(); if (!order) return res.status(404).json({ error: 'Order not found' }); res.json(order); } catch (err) { next(err); } };
+export const cancelOrder = async (req, res, next) => { try { if (!isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid order ID' }); const order = await Order.findById(req.params.id); if (!order) return res.status(404).json({ error: 'Order not found' }); if (order.status !== 'pending') return res.status(400).json({ error: 'Only pending orders can be cancelled from Admin.' }); order.status = 'cancelled'; await order.save(); res.json(order); } catch (err) { next(err); } };
+
+function serializeAdminLicense(license, now = new Date()) {
+  let effectiveStatus = license.status;
+  if (effectiveStatus === 'trial' && license.trial?.expiresAt && new Date(license.trial.expiresAt) <= now) {
+    effectiveStatus = 'expired';
+  }
+  if (effectiveStatus === 'active' && license.expiresAt && new Date(license.expiresAt) <= now) {
+    effectiveStatus = 'expired';
+  }
+  return {
+    _id: license._id.toString(),
+    status: effectiveStatus,
+    storedStatus: license.status,
+    user: license.userId && typeof license.userId === 'object'
+      ? { _id: license.userId._id?.toString(), name: license.userId.name, email: license.userId.email }
+      : { _id: license.userId?.toString?.() || '', name: 'Unknown', email: '' },
+    product: license.productId && typeof license.productId === 'object'
+      ? { _id: license.productId._id?.toString(), name: license.productId.name, category: license.productId.category, platform: license.productId.app?.platform || '' }
+      : { _id: license.productId?.toString?.() || '', name: 'Unknown', category: '', platform: '' },
+    trial: license.trial?.startedAt || license.trial?.expiresAt
+      ? {
+          startedAt: license.trial.startedAt || null,
+          expiresAt: license.trial.expiresAt || null,
+        }
+      : null,
+    activatedAt: license.activatedAt || null,
+    expiresAt: license.expiresAt || null,
+    deviceBound: Boolean(license.deviceId),
+    deviceActivatedAt: license.deviceActivatedAt || null,
+    lastTransferredAt: license.lastTransferredAt || null,
+    lastValidatedAt: license.lastValidatedAt || null,
+    razorpayPaymentId: license.razorpayPaymentId || null,
+    createdAt: license.createdAt,
+    updatedAt: license.updatedAt,
+  };
+}
+
+export const listLicenses = async (_req, res, next) => {
+  try {
+    const licenses = await License.find()
+      .populate('userId', 'name email')
+      .populate('productId', 'name category app.platform')
+      .sort({ updatedAt: -1 })
+      .lean();
+    const now = new Date();
+    res.json(licenses.map((license) => serializeAdminLicense(license, now)));
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const updateLicense = async (req, res, next) => {
+  try {
+    if (!isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid license ID' });
+    const { action, days } = req.body || {};
+    if (typeof action !== 'string') return res.status(400).json({ error: 'action is required' });
+
+    const license = await License.findById(req.params.id);
+    if (!license) return res.status(404).json({ error: 'License not found' });
+
+    const now = new Date();
+
+    if (action === 'revoke') {
+      license.status = 'revoked';
+      license.deviceId = null;
+      license.deviceSecretHash = null;
+      license.machineFingerprintHash = null;
+      license.deviceActivatedAt = null;
+      license.activationCodeHash = null;
+      license.activationCodeExpiresAt = null;
+      license.activationCodeConsumedAt = null;
+      license.activationCodeAttempts = 0;
+    } else if (action === 'activate') {
+      license.status = 'active';
+      license.activatedAt = license.activatedAt || now;
+      license.expiresAt = null;
+    } else if (action === 'extend_trial') {
+      const extendDays = days === undefined ? 7 : Number(days);
+      if (!Number.isInteger(extendDays) || extendDays < 1 || extendDays > 90) {
+        return res.status(400).json({ error: 'days must be an integer between 1 and 90' });
+      }
+      const currentExpiry = license.trial?.expiresAt ? new Date(license.trial.expiresAt) : null;
+      const base = currentExpiry && currentExpiry > now ? currentExpiry : now;
+      license.status = 'trial';
+      license.trial = {
+        startedAt: license.trial?.startedAt || now,
+        expiresAt: new Date(base.getTime() + extendDays * 86400000),
+      };
+    } else if (action === 'reset_device') {
+      license.deviceId = null;
+      license.deviceSecretHash = null;
+      license.machineFingerprintHash = null;
+      license.deviceActivatedAt = null;
+      license.lastTransferredAt = null;
+      license.activationCodeHash = null;
+      license.activationCodeExpiresAt = null;
+      license.activationCodeConsumedAt = null;
+      license.activationCodeAttempts = 0;
+    } else {
+      return res.status(400).json({ error: 'Invalid license action' });
+    }
+
+    license.lastValidatedAt = now;
+    await license.save();
+
+    const populated = await License.findById(license._id)
+      .populate('userId', 'name email')
+      .populate('productId', 'name category app.platform')
+      .lean();
+    res.json(serializeAdminLicense(populated, now));
+  } catch (err) {
+    next(err);
+  }
+};

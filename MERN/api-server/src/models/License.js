@@ -16,6 +16,7 @@ const licenseSchema = new mongoose.Schema({
   activationCodeHash: { type: String, default: null, index: true },
   activationCodeExpiresAt: { type: Date, default: null },
   activationCodeConsumedAt: { type: Date, default: null },
+  activationCodeAttempts: { type: Number, default: 0 },
   deviceId: { type: String, default: null, index: true },
   deviceSecretHash: { type: String, default: null },
   machineFingerprintHash: {
