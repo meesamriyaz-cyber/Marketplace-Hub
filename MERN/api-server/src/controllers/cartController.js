@@ -49,10 +49,15 @@ export const getCart = async (req, res) => {
 };
 
 export const addToCart = async (req, res) => {
-  const { productId, quantity = 1 } = req.body;
+  const { productId, quantity = 1 } = req.body || {};
 
-  if (!productId) {
-    return res.status(400).json({ error: 'productId is required' });
+  if (typeof productId !== 'string' || !mongoose.Types.ObjectId.isValid(productId)) {
+    return res.status(400).json({ error: 'Valid productId is required' });
+  }
+
+  const parsedQty = Number(quantity);
+  if (!Number.isInteger(parsedQty) || parsedQty < 1 || parsedQty > 100) {
+    return res.status(400).json({ error: 'Quantity must be an integer between 1 and 100' });
   }
 
   const product = await Product.findById(productId);
@@ -65,7 +70,7 @@ export const addToCart = async (req, res) => {
   if (!cart) {
     cart = await Cart.create({
       userId: req.user._id,
-      items: [{ productId: toObjectId(productId), quantity }],
+      items: [{ productId: toObjectId(productId), quantity: parsedQty }],
     });
     const populated = await Cart.findById(cart._id).populate('items.productId', 'name price art accent creator category').lean();
     return res.status(201).json({ message: 'Item added to cart', ...serializeCart(populated) });
@@ -74,9 +79,9 @@ export const addToCart = async (req, res) => {
   const existingIndex = cart.items.findIndex((item) => item.productId.toString() === productId);
 
   if (existingIndex >= 0) {
-    cart.items[existingIndex].quantity = Math.max(cart.items[existingIndex].quantity, quantity);
+    cart.items[existingIndex].quantity = Math.max(cart.items[existingIndex].quantity, parsedQty);
   } else {
-    cart.items.push({ productId: toObjectId(productId), quantity });
+    cart.items.push({ productId: toObjectId(productId), quantity: parsedQty });
   }
 
   await cart.save();
@@ -86,6 +91,9 @@ export const addToCart = async (req, res) => {
 
 export const removeFromCart = async (req, res) => {
   const { productId } = req.params;
+  if (typeof productId !== 'string' || !mongoose.Types.ObjectId.isValid(productId)) {
+    return res.status(400).json({ error: 'Valid productId is required' });
+  }
 
   const cart = await Cart.findOne({ userId: req.user._id });
   if (!cart) {

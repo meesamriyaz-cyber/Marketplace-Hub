@@ -2,26 +2,28 @@ import { ContactRequest } from '../models/ContactRequest.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+const optionalString = (value, max = 200) => (typeof value === 'string' ? value.trim().slice(0, max) : undefined);
+
 export const createContactRequest = async (req, res) => {
   const { name, email, company, phone, projectType, budget, message } = req.body || {};
 
-  if (!name || !name.trim()) {
+  if (typeof name !== 'string' || !name.trim() || name.trim().length > 120) {
     return res.status(400).json({ error: 'Name is required' });
   }
-  if (!email || !EMAIL_RE.test(email.trim())) {
+  if (typeof email !== 'string' || !EMAIL_RE.test(email.trim()) || email.trim().length > 200) {
     return res.status(400).json({ error: 'A valid email is required' });
   }
-  if (!message || !message.trim()) {
+  if (typeof message !== 'string' || !message.trim() || message.trim().length > 4000) {
     return res.status(400).json({ error: 'Please tell us a bit about what you need' });
   }
 
   const contactRequest = await ContactRequest.create({
     name: name.trim(),
     email: email.trim().toLowerCase(),
-    company: company?.trim(),
-    phone: phone?.trim(),
-    projectType: projectType?.trim(),
-    budget: budget?.trim(),
+    company: optionalString(company, 160),
+    phone: optionalString(phone, 40),
+    projectType: optionalString(projectType, 120),
+    budget: optionalString(budget, 80),
     message: message.trim(),
   });
 
@@ -31,10 +33,7 @@ export const createContactRequest = async (req, res) => {
   });
 };
 
-// Basic listing for internal/admin use. Any authenticated user can currently
-// view submissions — if you introduce user roles, gate this behind an
-// `isAdmin` check before shipping to production.
-export const listContactRequests = async (req, res) => {
+export const listContactRequests = async (_req, res) => {
   const requests = await ContactRequest.find({}).sort({ createdAt: -1 }).lean();
   return res.json(requests.map((item) => ({ ...item, _id: item._id.toString() })));
 };

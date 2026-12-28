@@ -7,7 +7,8 @@ import { ShoppingBag, LogOut, Sun, Moon } from 'lucide-react';
 const FIRM_LOGO = '/logo.png';
 
 export default function NavbarWithLogo({ onToggleTheme, theme }) {
-  const { isAuthenticated, logout } = useAuth();
+  const { user, isAuthenticated, logout } = useAuth();
+  const isAdmin = user && ['admin', 'super_admin'].includes(user.role);
   const { data: cartItems = [] } = useQuery({
     queryKey: ['cart'],
     queryFn: api.cart.get,
@@ -33,6 +34,16 @@ export default function NavbarWithLogo({ onToggleTheme, theme }) {
         </Link>
 
         <div className="flex items-center gap-2.5">
+          {isAuthenticated && (
+            <Link to="/orders" className="btn-ghost hidden text-sm sm:inline-flex">
+              Orders
+            </Link>
+          )}
+          {isAdmin && (
+            <Link to="/admin" className="btn-ghost hidden text-sm sm:inline-flex">
+              Admin
+            </Link>
+          )}
           {isAuthenticated && (
             <button
               type="button"

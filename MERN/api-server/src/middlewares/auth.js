@@ -1,5 +1,6 @@
 import jwt from 'jsonwebtoken';
 import { User } from '../models/User.js';
+import { getJwtSecret } from './security.js';
 
 const isTokenInvalid = (payload, user) => {
   if (payload.passwordVersion !== undefined) return payload.passwordVersion !== (user.passwordVersion || 0);
@@ -14,7 +15,7 @@ export const authenticate = async (req, res, next) => {
     const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : tokenFromCookie;
     if (!token) return res.status(401).json({ error: 'Authentication required' });
 
-    const payload = jwt.verify(token, process.env.JWT_SECRET);
+    const payload = jwt.verify(token, getJwtSecret());
     const user = await User.findById(payload.userId).select('-passwordHash');
     if (!user || !user.isActive || isTokenInvalid(payload, user)) return res.status(401).json({ error: 'Invalid token' });
     req.user = user;
@@ -40,7 +41,7 @@ export const optionalAuth = async (req, res, next) => {
     const tokenFromCookie = req.cookies?.token;
     const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : tokenFromCookie;
     if (!token) return next();
-    const payload = jwt.verify(token, process.env.JWT_SECRET);
+    const payload = jwt.verify(token, getJwtSecret());
     const user = await User.findById(payload.userId).select('-passwordHash');
     if (user && user.isActive && !isTokenInvalid(payload, user)) req.user = user;
     next();

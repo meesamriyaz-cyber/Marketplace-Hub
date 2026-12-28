@@ -1,20 +1,22 @@
 import crypto from 'crypto';
 import { Product } from '../models/Product.js';
 import { License } from '../models/License.js';
+import { isValidObjectId, safeEqualHex } from '../middlewares/security.js';
 
 const DEFAULT_TRIAL_DAYS = 7;
 const ACTIVATION_CODE_TTL_MS = 10 * 60 * 1000;
+const DEVICE_TRANSFER_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
 async function getApp(req) {
   const productId = req.body?.productId || req.query?.productId;
-  if (!productId) return { error: 'productId is required' };
+  if (!isValidObjectId(productId)) return { error: 'Valid productId is required' };
   const product = await Product.findById(productId);
   if (!product || !product.app?.isApp) return { error: 'Application not found' };
   return { product };
 }
 
 function serializeLicense(license, now = new Date()) {
-  if (!license) return { status: 'none', serverTime: now.toISOString(), trial: null, license: null };
+  if (!license) return { status: 'none', serverTime: now.toISOString(), deviceBound: false, trial: null, license: null };
   let status = license.status;
   if (status === 'trial' && license.trial?.expiresAt && license.trial.expiresAt <= now) status = 'expired';
   if (status === 'active' && license.expiresAt && license.expiresAt <= now) status = 'expired';
@@ -23,6 +25,7 @@ function serializeLicense(license, now = new Date()) {
     status,
     serverTime: now.toISOString(),
     productId: license.productId.toString(),
+    deviceBound: Boolean(license.deviceId),
     trial: license.trial?.startedAt && trialExpiresAt ? {
       startedAt: license.trial.startedAt.toISOString(),
       expiresAt: trialExpiresAt.toISOString(),
@@ -38,10 +41,6 @@ function serializeLicense(license, now = new Date()) {
 }
 
 const hashSecret = (value) => crypto.createHash('sha256').update(value).digest('hex');
-const safeEqualHex = (a, b) => {
-  if (!a || !b || a.length !== b.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
-};
 const normalizeCode = (value) => String(value || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 export const getLicenseStatus = async (req, res, next) => {
@@ -108,13 +107,17 @@ export const createActivationCode = async (req, res, next) => {
 export const exchangeActivationCode = async (req, res, next) => {
   try {
     const productId = req.body?.productId;
-    const code = normalizeCode(req.body?.code);
-    const deviceId = String(req.body?.deviceId || '').trim();
-    const machineFingerprint = String(
-      req.body?.machineFingerprint || ''
-    ).trim();
+    if (!isValidObjectId(productId)) {
+      return res.status(400).json({ error: 'Valid productId is required' });
+    }
+    const rawCode = typeof req.body?.code === 'string' ? req.body.code : '';
+    const code = normalizeCode(rawCode);
+    const deviceId = typeof req.body?.deviceId === 'string' ? req.body.deviceId.trim() : '';
+    const machineFingerprint = typeof req.body?.machineFingerprint === 'string'
+      ? req.body.machineFingerprint.trim()
+      : '';
 
-    if (!productId || !code || !deviceId || !machineFingerprint) {
+    if (!code || !deviceId || !machineFingerprint) {
       return res.status(400).json({
         error: 'productId, code, deviceId and machineFingerprint are required'
       });
@@ -237,21 +240,23 @@ export const exchangeActivationCode = async (req, res, next) => {
 export const getDeviceLicenseStatus = async (req, res, next) => {
   try {
     const productId = req.body?.productId;
+    if (!isValidObjectId(productId)) {
+      return res.status(400).json({ error: 'Valid productId is required' });
+    }
 
-    const deviceId = String(
-      req.body?.deviceId || ''
-    ).trim();
+    const deviceId = typeof req.body?.deviceId === 'string'
+      ? req.body.deviceId.trim()
+      : '';
 
-    const deviceSecret = String(
-      req.body?.deviceSecret || ''
-    );
+    const deviceSecret = typeof req.body?.deviceSecret === 'string'
+      ? req.body.deviceSecret
+      : '';
 
-    const machineFingerprint = String(
-      req.body?.machineFingerprint || ''
-    ).trim();
+    const machineFingerprint = typeof req.body?.machineFingerprint === 'string'
+      ? req.body.machineFingerprint.trim()
+      : '';
 
     if (
-      !productId ||
       !deviceId ||
       !deviceSecret ||
       !machineFingerprint
@@ -365,6 +370,9 @@ export const transferDevice = async (req, res, next) => {
     if (license.status === 'active' && license.expiresAt && license.expiresAt <= now) license.status = 'expired';
     if (!['trial', 'active'].includes(license.status)) return res.status(403).json({ error: 'License is not eligible for device transfer' });
     if (!license.deviceId) return res.status(400).json({ error: 'No active device to transfer' });
+    if (license.lastTransferredAt && now.getTime() - new Date(license.lastTransferredAt).getTime() < DEVICE_TRANSFER_COOLDOWN_MS) {
+      return res.status(429).json({ error: 'License was recently transferred. Please wait 24 hours before transferring again.' });
+    }
 
     license.deviceId = null;
     license.deviceSecretHash = null;
@@ -373,12 +381,13 @@ export const transferDevice = async (req, res, next) => {
     license.activationCodeHash = null;
     license.activationCodeExpiresAt = null;
     license.activationCodeConsumedAt = null;
+    license.lastTransferredAt = now;
     license.lastValidatedAt = now;
     license.markModified('deviceId');
     license.markModified('machineFingerprintHash');
     await license.save();
 
-    return res.json({ productId: product._id.toString(), status: license.status, transferredAt: now.toISOString(), readyForActivation: true });
+    return res.json({ productId: product._id.toString(), status: license.status, deviceBound: false, transferredAt: now.toISOString(), readyForActivation: true });
   } catch (err) { next(err); }
 };
 

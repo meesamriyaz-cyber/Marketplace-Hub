@@ -1,43 +1,48 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { api, API_BASE } from '@/services/api';
+import { useLocation } from 'wouter';
+import { api, API_BASE, setAuthToken, setUnauthorizedHandler } from '@/services/api';
 
 const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [, setLocation] = useLocation();
 
   useEffect(() => {
-    const token = localStorage.getItem('token');
-    if (!token) {
-      setLoading(false);
-      return;
-    }
+    setUnauthorizedHandler(() => {
+      setUser(null);
+      setLocation('/login');
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [setLocation]);
+
+  useEffect(() => {
     fetch(`${API_BASE}/auth/me`, {
-      headers: { Authorization: `Bearer ${token}` },
       credentials: 'include',
     })
       .then(async (res) => {
-        if (!res.ok) throw new Error('Invalid token');
+        if (!res.ok) throw new Error('Unauthenticated');
         const data = await res.json();
-        setUser(data.user);
+        setUser(data.user || null);
       })
       .catch(() => {
-        localStorage.removeItem('token');
+        setAuthToken(null);
+        setUser(null);
       })
       .finally(() => setLoading(false));
   }, []);
 
   const login = useCallback(async (email, password) => {
     const data = await api.auth.login({ email, password });
-    localStorage.setItem('token', data.token);
+    setAuthToken(data.token);
     setUser(data.user);
     return data.user;
   }, []);
 
   const register = useCallback(async (name, email, password) => {
     const data = await api.auth.register({ name, email, password });
-    localStorage.setItem('token', data.token);
+    setAuthToken(data.token);
     setUser(data.user);
     return data.user;
   }, []);
@@ -48,7 +53,7 @@ export function AuthProvider({ children }) {
     } catch {
       // ignore
     }
-    localStorage.removeItem('token');
+    setAuthToken(null);
     setUser(null);
   }, []);
 

@@ -1,10 +1,37 @@
 const API_BASE = import.meta.env.VITE_API_BASE || '/api';
 
+let memoryToken = null;
+let unauthorizedHandler = null;
+
+export function setAuthToken(token) {
+  memoryToken = typeof token === 'string' && token.length > 0 ? token : null;
+}
+
+export function getAuthToken() {
+  return memoryToken;
+}
+
+export function setUnauthorizedHandler(handler) {
+  unauthorizedHandler = typeof handler === 'function' ? handler : null;
+}
+
 async function request(path, options = {}) {
-  const token = localStorage.getItem('token');
-  const headers = { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...options.headers };
+  const token = memoryToken;
+  const headers = {
+    'Content-Type': 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...options.headers,
+  };
   const response = await fetch(`${API_BASE}${path}`, { ...options, headers, credentials: 'include' });
-  if (response.status === 401) { localStorage.removeItem('token'); if (!window.location.pathname.startsWith('/login') && !window.location.pathname.startsWith('/register')) window.location.href = '/login'; throw new Error('Unauthorized'); }
+  if (response.status === 401) {
+    memoryToken = null;
+    const isAuthPage = window.location.pathname.startsWith('/login') || window.location.pathname.startsWith('/register');
+    if (!isAuthPage && path !== '/auth/me') {
+      if (unauthorizedHandler) unauthorizedHandler();
+    }
+    throw new Error('Unauthorized');
+  }
   let data; try { data = await response.json(); } catch { data = {}; }
   if (!response.ok) { const error = new Error(data?.error || `Request failed with status ${response.status}`); error.status = response.status; throw error; }
   return data;

@@ -3,18 +3,167 @@ import crypto from 'node:crypto';
 import { Product } from '../models/Product.js';
 import { User } from '../models/User.js';
 import { Order } from '../models/Order.js';
+import { isValidHttpUrl, isValidObjectId } from '../middlewares/security.js';
 
 const SALT_ROUNDS = 12;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ALLOWED_ROLES = ['user', 'admin', 'super_admin'];
+const ALLOWED_PLATFORMS = ['android', 'windows', 'ios', 'web', 'multi'];
 const generateTemporaryPassword = () => `${crypto.randomBytes(12).toString('base64url').slice(0, 10)}A7!`;
+
+function pickProductPayload(body = {}, { partial = false } = {}) {
+  const data = {};
+  const stringFields = ['name', 'category', 'tagline', 'description', 'creator', 'initials', 'install', 'art', 'accent', 'badge'];
+  for (const key of stringFields) {
+    if (body[key] !== undefined) {
+      if (typeof body[key] !== 'string') return { error: `Invalid value for ${key}` };
+      data[key] = body[key].trim();
+    }
+  }
+  const numberFields = [
+    ['price', 0, 10_000_000],
+    ['rating', 0, 5],
+    ['reviews', 0, 10_000_000],
+    ['salesCount', 0, 10_000_000],
+  ];
+  for (const [key, min, max] of numberFields) {
+    if (body[key] !== undefined) {
+      const value = Number(body[key]);
+      if (!Number.isFinite(value) || value < min || value > max) return { error: `Invalid value for ${key}` };
+      data[key] = value;
+    }
+  }
+  if (body.features !== undefined) {
+    if (!Array.isArray(body.features)) return { error: 'features must be an array' };
+    data.features = body.features.filter((item) => typeof item === 'string').map((item) => item.trim()).filter(Boolean).slice(0, 20);
+  }
+  if (body.app !== undefined) {
+    if (typeof body.app !== 'object' || body.app === null || Array.isArray(body.app)) return { error: 'Invalid app configuration' };
+    const appData = {};
+    if (body.app.isApp !== undefined) appData.isApp = Boolean(body.app.isApp);
+    if (body.app.platform !== undefined) {
+      if (!ALLOWED_PLATFORMS.includes(body.app.platform)) return { error: 'Invalid app platform' };
+      appData.platform = body.app.platform;
+    }
+    if (body.app.version !== undefined) {
+      if (typeof body.app.version !== 'string') return { error: 'Invalid app version' };
+      appData.version = body.app.version.trim().slice(0, 40);
+    }
+    if (body.app.downloadUrl !== undefined) {
+      if (!isValidHttpUrl(body.app.downloadUrl)) return { error: 'downloadUrl must use http or https' };
+      appData.downloadUrl = typeof body.app.downloadUrl === 'string' ? body.app.downloadUrl.trim() : '';
+    }
+    if (body.app.downloadEnabled !== undefined) appData.downloadEnabled = Boolean(body.app.downloadEnabled);
+    if (body.app.trialDays !== undefined) {
+      const trialDays = Number(body.app.trialDays);
+      if (!Number.isInteger(trialDays) || trialDays < 1 || trialDays > 365) return { error: 'trialDays must be an integer between 1 and 365' };
+      appData.trialDays = trialDays;
+    }
+    data.app = appData;
+  }
+  if (!partial && Object.keys(data).length === 0) return { error: 'Product fields are required' };
+  return { data };
+}
 
 export const dashboard = async (_req, res, next) => { try { const [products, users, orders, paidOrders] = await Promise.all([Product.countDocuments(), User.countDocuments(), Order.countDocuments(), Order.find({ status: 'paid' }).select('total createdAt').lean()]); const revenue = paidOrders.reduce((sum, order) => sum + Number(order.total || 0), 0); const recentOrders = await Order.find().sort({ createdAt: -1 }).limit(8).lean(); res.json({ stats: { products, users, orders, paidOrders: paidOrders.length, revenue }, recentOrders }); } catch (err) { next(err); } };
 export const listProducts = async (_req, res, next) => { try { res.json(await Product.find().sort({ createdAt: -1 }).lean()); } catch (err) { next(err); } };
-export const createProduct = async (req, res, next) => { try { res.status(201).json(await Product.create(req.body)); } catch (err) { if (err?.name === 'ValidationError') return res.status(400).json({ error: Object.values(err.errors).map((item) => item.message).join(' ') }); next(err); } };
-export const updateProduct = async (req, res, next) => { try { const product = await Product.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true }); if (!product) return res.status(404).json({ error: 'Product not found' }); res.json(product); } catch (err) { if (err?.name === 'ValidationError') return res.status(400).json({ error: Object.values(err.errors).map((item) => item.message).join(' ') }); next(err); } };
-export const deleteProduct = async (req, res, next) => { try { const product = await Product.findByIdAndDelete(req.params.id); if (!product) return res.status(404).json({ error: 'Product deleted' }); res.json({ message: 'Product deleted' }); } catch (err) { next(err); } };
+export const createProduct = async (req, res, next) => {
+  try {
+    const { data, error } = pickProductPayload(req.body, { partial: false });
+    if (error) return res.status(400).json({ error });
+    res.status(201).json(await Product.create(data));
+  } catch (err) {
+    if (err?.name === 'ValidationError') return res.status(400).json({ error: Object.values(err.errors).map((item) => item.message).join(' ') });
+    next(err);
+  }
+};
+export const updateProduct = async (req, res, next) => {
+  try {
+    if (!isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid product ID' });
+    const { data, error } = pickProductPayload(req.body, { partial: true });
+    if (error) return res.status(400).json({ error });
+    const product = await Product.findByIdAndUpdate(req.params.id, { $set: data }, { new: true, runValidators: true });
+    if (!product) return res.status(404).json({ error: 'Product not found' });
+    res.json(product);
+  } catch (err) {
+    if (err?.name === 'ValidationError') return res.status(400).json({ error: Object.values(err.errors).map((item) => item.message).join(' ') });
+    next(err);
+  }
+};
+export const deleteProduct = async (req, res, next) => {
+  try {
+    if (!isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid product ID' });
+    const product = await Product.findByIdAndDelete(req.params.id);
+    if (!product) return res.status(404).json({ error: 'Product not found' });
+    res.json({ message: 'Product deleted' });
+  } catch (err) { next(err); }
+};
 export const listUsers = async (_req, res, next) => { try { res.json(await User.find().select('-passwordHash').sort({ createdAt: -1 }).lean()); } catch (err) { next(err); } };
-export const updateUser = async (req, res, next) => { try { const allowed = {}; for (const key of ['name', 'email', 'role', 'isActive']) if (req.body[key] !== undefined) allowed[key] = req.body[key]; const user = await User.findByIdAndUpdate(req.params.id, allowed, { new: true, runValidators: true }).select('-passwordHash'); if (!user) return res.status(404).json({ error: 'User not found' }); res.json(user); } catch (err) { next(err); } };
-export const resetUserPassword = async (req, res, next) => { try { const user = await User.findById(req.params.id); if (!user) return res.status(404).json({ error: 'User not found' }); const targetIsAdmin = user.role !== 'user'; const actorIsSuperAdmin = req.user?.role === 'super_admin'; if (targetIsAdmin && !actorIsSuperAdmin) return res.status(403).json({ error: 'Only a super admin can reset an administrator password.' }); const temporaryPassword = generateTemporaryPassword(); user.passwordHash = await bcrypt.hash(temporaryPassword, SALT_ROUNDS); user.passwordChangedAt = new Date(); user.passwordVersion = (user.passwordVersion || 0) + 1; await user.save(); res.json({ message: 'Password reset successfully. Share this temporary password securely with the user.', temporaryPassword }); } catch (err) { next(err); } };
+export const updateUser = async (req, res, next) => {
+  try {
+    if (!isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid user ID' });
+    const target = await User.findById(req.params.id);
+    if (!target) return res.status(404).json({ error: 'User not found' });
+
+    const actorIsSuperAdmin = req.user?.role === 'super_admin';
+    const targetIsSuperAdmin = target.role === 'super_admin';
+    const targetIsAdmin = target.role === 'admin' || targetIsSuperAdmin;
+
+    const allowed = {};
+    if (req.body?.name !== undefined) {
+      if (typeof req.body.name !== 'string' || !req.body.name.trim() || req.body.name.trim().length > 120) {
+        return res.status(400).json({ error: 'Invalid name' });
+      }
+      allowed.name = req.body.name.trim();
+    }
+    if (req.body?.email !== undefined) {
+      if (typeof req.body.email !== 'string' || !EMAIL_RE.test(req.body.email.trim())) {
+        return res.status(400).json({ error: 'Invalid email address' });
+      }
+      allowed.email = req.body.email.toLowerCase().trim();
+    }
+    if (req.body?.role !== undefined) {
+      if (typeof req.body.role !== 'string' || !ALLOWED_ROLES.includes(req.body.role)) {
+        return res.status(400).json({ error: 'Invalid role' });
+      }
+      allowed.role = req.body.role;
+    }
+    if (req.body?.isActive !== undefined) {
+      if (typeof req.body.isActive !== 'boolean') return res.status(400).json({ error: 'Invalid isActive value' });
+      allowed.isActive = req.body.isActive;
+    }
+
+    if (targetIsAdmin && !actorIsSuperAdmin) {
+      return res.status(403).json({ error: 'Only a super admin can modify administrator accounts.' });
+    }
+    if (allowed.role !== undefined && allowed.role !== target.role && !actorIsSuperAdmin) {
+      if (allowed.role === 'super_admin' || allowed.role === 'admin') {
+        return res.status(403).json({ error: 'Only a super admin can grant administrator roles.' });
+      }
+    }
+
+    const nextRole = allowed.role ?? target.role;
+    const nextActive = allowed.isActive ?? target.isActive;
+    const losingAdminAccess = targetIsAdmin && target.isActive && (nextRole === 'user' || !nextActive);
+    if (losingAdminAccess) {
+      const otherActiveAdmins = await User.countDocuments({
+        _id: { $ne: target._id },
+        role: { $in: ['admin', 'super_admin'] },
+        isActive: { $ne: false },
+      });
+      if (otherActiveAdmins === 0) {
+        return res.status(400).json({ error: 'Cannot remove or deactivate the last active administrator.' });
+      }
+    }
+
+    const user = await User.findByIdAndUpdate(req.params.id, { $set: allowed }, { new: true, runValidators: true }).select('-passwordHash');
+    res.json(user);
+  } catch (err) {
+    if (err?.code === 11000) return res.status(409).json({ error: 'Email is already in use.' });
+    next(err);
+  }
+};
+export const resetUserPassword = async (req, res, next) => { try { if (!isValidObjectId(req.params.id)) return res.status(400).json({ error: 'Invalid user ID' }); const user = await User.findById(req.params.id); if (!user) return res.status(404).json({ error: 'User not found' }); const targetIsAdmin = user.role !== 'user'; const actorIsSuperAdmin = req.user?.role === 'super_admin'; if (targetIsAdmin && !actorIsSuperAdmin) return res.status(403).json({ error: 'Only a super admin can reset an administrator password.' }); const temporaryPassword = generateTemporaryPassword(); user.passwordHash = await bcrypt.hash(temporaryPassword, SALT_ROUNDS); user.passwordChangedAt = new Date(); user.passwordVersion = (user.passwordVersion || 0) + 1; await user.save(); res.json({ message: 'Password reset successfully. Share this temporary password securely with the user.', temporaryPassword }); } catch (err) { next(err); } };
 export const sales = async (_req, res, next) => { try { const orders = await Order.find().sort({ createdAt: -1 }).lean(); const paidOrders = orders.filter((order) => order.status === 'paid'); const pendingOrders = orders.filter((order) => order.status === 'pending'); const cancelledOrders = orders.filter((order) => order.status === 'cancelled'); const totalRevenue = paidOrders.reduce((sum, order) => sum + Number(order.total || 0), 0); const totalItems = paidOrders.reduce((sum, order) => sum + (order.items || []).reduce((s, item) => s + Number(item.quantity || 0), 0), 0); const pendingValue = pendingOrders.reduce((sum, order) => sum + Number(order.total || 0), 0); const cancelledValue = cancelledOrders.reduce((sum, order) => sum + Number(order.total || 0), 0); res.json({ totalRevenue, paidOrders: paidOrders.length, pendingOrders: pendingOrders.length, cancelledOrders: cancelledOrders.length, pendingValue, cancelledValue, totalItems, orders }); } catch (err) { next(err); } };
 export const reports = async (req, res, next) => {
   try {

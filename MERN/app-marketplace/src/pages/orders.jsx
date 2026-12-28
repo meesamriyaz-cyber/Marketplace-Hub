@@ -60,14 +60,14 @@ export default function Orders() {
                 </div>
                 <div className="flex items-center gap-4">
                   <span className={`rounded-full px-3 py-1 text-[10px] font-semibold uppercase tracking-[.12em] ${order.status === 'paid' ? 'bg-[#a9d0b8]/10 text-[#a9d0b8]' : 'bg-[#f1c977]/10 text-[#f1c977]'}`}>{order.status}</span>
-                  <span className="mono text-sm text-[#e9c878]">${order.total.toFixed(2)}</span>
+                  <span className="mono text-sm text-[#e9c878]">₹{Number(order.total || 0).toLocaleString('en-IN')}</span>
                 </div>
               </div>
               <div className="mt-4 space-y-2">
                 {(order.items || []).map((item, idx) => (
                    <div key={idx} className="flex items-center justify-between text-sm text-muted-foreground">
                     <span>{item.name} {item.quantity > 1 ? `x${item.quantity}` : ''}</span>
-                    <span className="mono text-[#e9c878]">${(item.price * item.quantity).toFixed(2)}</span>
+                    <span className="mono text-[#e9c878]">₹{(Number(item.price || 0) * Number(item.quantity || 1)).toLocaleString('en-IN')}</span>
                   </div>
                 ))}
               </div>

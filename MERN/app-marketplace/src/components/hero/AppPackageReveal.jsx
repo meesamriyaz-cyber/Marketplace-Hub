@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowRight, Check, ChefHat, Copy, Download, Heart, ShoppingCart, UtensilsCrossed, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { useLocation } from 'wouter';
 import { api } from '@/services/api';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from 'sonner';
@@ -8,15 +9,43 @@ import { toast } from 'sonner';
 const SITE_GOLD = '#d3a83f';
 const SITE_GREEN = '#a9d0b8';
 const price = (value) => value === undefined || value === null || value === '' ? '' : `₹${Number(value).toLocaleString('en-IN')}`;
+const isSafeHttpUrl = (value) => {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  try {
+    const parsed = new URL(value.trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+};
 
 export default function AppPackageReveal({ product, open, onClose, onAddToCart, onFavorite, isFavorite = false, light = false }) {
   const { isAuthenticated } = useAuth();
+  const [, setLocation] = useLocation();
   const [activation, setActivation] = useState(null);
   const [activating, setActivating] = useState(false);
   const [license, setLicense] = useState(null);
   const [licenseLoading, setLicenseLoading] = useState(false);
   const [transferConfirm, setTransferConfirm] = useState(false);
   const [transferring, setTransferring] = useState(false);
+
+  const isApp = Boolean(product?.app?.isApp);
+  const productId = product?._id || product?.id;
+
+  useEffect(() => {
+    let cancelled = false;
+    setActivation(null);
+    setLicense(null);
+    setTransferConfirm(false);
+    if (!product || !open || !isApp || !productId || !isAuthenticated) return undefined;
+    setLicenseLoading(true);
+    api.license.status(productId)
+      .then((result) => { if (!cancelled) setLicense(result); })
+      .catch(() => { if (!cancelled) setLicense({ status: 'unknown' }); })
+      .finally(() => { if (!cancelled) setLicenseLoading(false); });
+    return () => { cancelled = true; };
+  }, [product, open, isApp, productId, isAuthenticated]);
+
   if (!product) return null;
   const features = Array.isArray(product.features) ? product.features.slice(0, 4) : [];
   const description = product.description || product.tagline || 'A practical business application designed to simplify everyday operations.';
@@ -29,25 +58,9 @@ export default function AppPackageReveal({ product, open, onClose, onAddToCart, 
   const faint = light ? '#82796d' : '#8f969f';
   const border = light ? '#ddd5c7' : '#2b313a';
   const green = light ? '#4f8067' : SITE_GREEN;
-  const isApp = Boolean(product.app?.isApp);
-  const productId = product._id || product.id;
   const isCloudKitchen = String(product.name || '').toLowerCase() === 'cloud kitchen';
   // Cloud Kitchen is not downloadable yet. Never route it to the legacy demo-app URL.
-  const downloadReady = Boolean(isApp && !isCloudKitchen && product.app?.downloadEnabled && product.app?.downloadUrl);
-
-  useEffect(() => {
-    let cancelled = false;
-    setActivation(null);
-    setLicense(null);
-    setTransferConfirm(false);
-    if (!open || !isApp || !productId || !isAuthenticated) return undefined;
-    setLicenseLoading(true);
-    api.license.status(productId)
-      .then((result) => { if (!cancelled) setLicense(result); })
-      .catch(() => { if (!cancelled) setLicense({ status: 'unknown' }); })
-      .finally(() => { if (!cancelled) setLicenseLoading(false); });
-    return () => { cancelled = true; };
-  }, [open, isApp, productId, isAuthenticated]);
+  const downloadReady = Boolean(isApp && !isCloudKitchen && product.app?.downloadEnabled && isSafeHttpUrl(product.app?.downloadUrl));
 
   const licenseStatus = license?.status;
   const isOwned = licenseStatus === 'active';
@@ -58,14 +71,22 @@ export default function AppPackageReveal({ product, open, onClose, onAddToCart, 
 
   const openDemo = () => {
     if (!productId) return;
-    window.location.href = `/demo-app?productId=${encodeURIComponent(productId)}`;
+    onClose?.();
+    setLocation(`/demo-app?productId=${encodeURIComponent(productId)}`);
   };
-  const download = () => { if (downloadReady) window.location.href = product.app.downloadUrl; else openDemo(); };
+  const download = () => {
+    if (downloadReady && isSafeHttpUrl(product.app.downloadUrl)) {
+      window.location.assign(product.app.downloadUrl.trim());
+    } else {
+      openDemo();
+    }
+  };
   const startTrial = async () => {
     if (!productId) return;
     if (!isAuthenticated) {
       toast.error('Please sign in to start your free trial');
-      window.location.href = `/login?redirect=${encodeURIComponent(window.location.pathname)}`;
+      onClose?.();
+      setLocation('/login');
       return;
     }
     setActivating(true);

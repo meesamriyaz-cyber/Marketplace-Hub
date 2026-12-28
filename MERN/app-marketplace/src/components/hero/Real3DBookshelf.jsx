@@ -7,11 +7,19 @@ const ACCENTS = ['#f0b429', '#4f9f78', '#e96f52', '#5f86d8', '#9a70c7'];
 const price = (v) => v === undefined || v === null || v === '' ? '' : `₹${Number(v).toLocaleString('en-IN')}`;
 const accentFor = (p) => p.accent || ACCENTS[(p._id || p.id || p.name || '').length % ACCENTS.length];
 
+function ArtworkTexture({ url }) {
+  const texture = useTexture(url);
+  useEffect(() => {
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 8;
+    texture.needsUpdate = true;
+  }, [texture]);
+  return <mesh position={[0, .42, .38]}><planeGeometry args={[1.9, 1.7]} /><meshBasicMaterial map={texture} /></mesh>;
+}
+
 function Artwork({ product, accent }) {
   if (typeof product.art === 'string' && /^(https?:\/\/|data:image\/)/i.test(product.art)) {
-    const texture = useTexture(product.art);
-    useEffect(() => { texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 8; texture.needsUpdate = true; }, [texture]);
-    return <mesh position={[0, .42, .38]}><planeGeometry args={[1.9, 1.7]} /><meshBasicMaterial map={texture} /></mesh>;
+    return <ArtworkTexture url={product.art} />;
   }
   return <group position={[0, .42, .38]}><mesh><circleGeometry args={[.36, 48]} /><meshStandardMaterial color={accent} emissive={accent} emissiveIntensity={.18} metalness={.28} roughness={.25} /></mesh><Text position={[0,0,.025]} fontSize={.25} color="#ffffff" anchorX="center" anchorY="middle" fontWeight="bold">{product.initials || 'APP'}</Text></group>;
 }

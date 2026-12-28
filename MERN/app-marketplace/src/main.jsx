@@ -19,12 +19,12 @@ const queryClient = new QueryClient({
 createRoot(document.getElementById('root')).render(
   <ErrorBoundary>
     <QueryClientProvider client={queryClient}>
-      <AuthProvider>
-        <Router>
+      <Router>
+        <AuthProvider>
           <App />
           <Toaster position="bottom-right" richColors />
-        </Router>
-      </AuthProvider>
+        </AuthProvider>
+      </Router>
     </QueryClientProvider>
   </ErrorBoundary>,
 );

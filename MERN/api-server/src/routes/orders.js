@@ -5,6 +5,7 @@ import { Cart } from '../models/Cart.js';
 import { License } from '../models/License.js';
 import { authenticate } from '../middlewares/auth.js';
 import { clearCart } from '../controllers/cartController.js';
+import { isValidObjectId } from '../middlewares/security.js';
 
 const router = Router();
 
@@ -33,7 +34,7 @@ router.post('/orders', authenticate, async (req, res) => {
 
 router.post('/orders/app-purchase', authenticate, async (req, res) => {
   const { productId } = req.body || {};
-  if (!productId) return res.status(400).json({ error: 'productId is required' });
+  if (!isValidObjectId(productId)) return res.status(400).json({ error: 'Valid productId is required' });
   const product = await Product.findById(productId).lean();
   if (!product || !product.app?.isApp) return res.status(404).json({ error: 'Application not found' });
   const existingLicense = await License.findOne({ userId: req.user._id, productId: product._id }).lean();
@@ -45,6 +46,7 @@ router.post('/orders/app-purchase', authenticate, async (req, res) => {
 });
 
 router.get('/orders/:orderId', authenticate, async (req, res) => {
+  if (!isValidObjectId(req.params.orderId)) return res.status(400).json({ error: 'Invalid order ID' });
   const order = await Order.findById(req.params.orderId).lean();
   if (!order) return res.status(404).json({ error: 'Order not found' });
   if (order.userId?.toString() !== req.user._id.toString()) return res.status(403).json({ error: 'Forbidden' });

@@ -3,6 +3,7 @@ import Razorpay from 'razorpay';
 import { Order } from '../models/Order.js';
 import { Product } from '../models/Product.js';
 import { License } from '../models/License.js';
+import { isValidObjectId, safeEqualHex } from '../middlewares/security.js';
 
 const CURRENCY = process.env.RAZORPAY_CURRENCY || 'INR';
 
@@ -15,11 +16,12 @@ function getClient() {
 
 export const createRazorpayOrder = async (req, res) => {
   const { orderId } = req.body || {};
-  if (!orderId) return res.status(400).json({ error: 'orderId is required' });
+  if (!isValidObjectId(orderId)) return res.status(400).json({ error: 'Valid orderId is required' });
   const order = await Order.findById(orderId);
   if (!order) return res.status(404).json({ error: 'Order not found' });
   if (order.userId.toString() !== req.user._id.toString()) return res.status(403).json({ error: 'Forbidden' });
   if (order.status === 'paid') return res.status(400).json({ error: 'Order is already paid' });
+  if (order.status === 'cancelled') return res.status(400).json({ error: 'Order is cancelled' });
   const client = getClient();
   if (!client) return res.status(503).json({ error: 'Razorpay is not configured yet', configured: false });
   const razorpayOrder = await client.orders.create({ amount: Math.round(order.total * 100), currency: CURRENCY, receipt: order._id.toString(), notes: { internalOrderId: order._id.toString(), customerEmail: order.customerEmail } });
@@ -30,7 +32,17 @@ export const createRazorpayOrder = async (req, res) => {
 
 export const verifyRazorpayPayment = async (req, res) => {
   const { orderId, razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body || {};
-  if (!orderId || !razorpay_order_id || !razorpay_payment_id || !razorpay_signature) return res.status(400).json({ error: 'Missing payment verification fields' });
+  if (
+    !isValidObjectId(orderId) ||
+    typeof razorpay_order_id !== 'string' ||
+    typeof razorpay_payment_id !== 'string' ||
+    typeof razorpay_signature !== 'string' ||
+    !razorpay_order_id ||
+    !razorpay_payment_id ||
+    !razorpay_signature
+  ) {
+    return res.status(400).json({ error: 'Missing payment verification fields' });
+  }
   const order = await Order.findById(orderId);
   if (!order) return res.status(404).json({ error: 'Order not found' });
   if (order.userId.toString() !== req.user._id.toString()) return res.status(403).json({ error: 'Forbidden' });
@@ -39,23 +51,40 @@ export const verifyRazorpayPayment = async (req, res) => {
   if (!keySecret) return res.status(503).json({ error: 'Razorpay is not configured yet' });
   if (order.payment?.razorpayOrderId && order.payment.razorpayOrderId !== razorpay_order_id) return res.status(400).json({ error: 'Razorpay order mismatch' });
   const expectedSignature = crypto.createHmac('sha256', keySecret).update(`${razorpay_order_id}|${razorpay_payment_id}`).digest('hex');
-  if (expectedSignature !== razorpay_signature) return res.status(400).json({ error: 'Payment verification failed' });
+  if (!safeEqualHex(expectedSignature, razorpay_signature)) return res.status(400).json({ error: 'Payment verification failed' });
 
   const paidAt = new Date();
-  order.status = 'paid';
-  order.payment = { ...order.payment, provider: 'razorpay', razorpayOrderId: razorpay_order_id, razorpayPaymentId: razorpay_payment_id, razorpaySignature: razorpay_signature, paidAt };
-  await order.save();
+  const updatedOrder = await Order.findOneAndUpdate(
+    { _id: order._id, status: 'pending' },
+    {
+      $set: {
+        status: 'paid',
+        payment: {
+          provider: 'razorpay',
+          razorpayOrderId: razorpay_order_id,
+          razorpayPaymentId: razorpay_payment_id,
+          razorpaySignature: razorpay_signature,
+          paidAt,
+        },
+      },
+    },
+    { new: true }
+  );
 
-  await Promise.all((order.items || []).map(async (item) => {
+  if (!updatedOrder) {
+    return res.json({ message: 'Payment already verified', status: 'paid' });
+  }
+
+  await Promise.all((updatedOrder.items || []).map(async (item) => {
     await Product.findByIdAndUpdate(item.productId, { $inc: { salesCount: item.quantity || 1 } });
     const product = await Product.findById(item.productId).select('app').lean();
     if (!product?.app?.isApp) return;
     await License.findOneAndUpdate(
-      { userId: order.userId, productId: item.productId },
-      { $set: { status: 'active', activatedAt: paidAt, expiresAt: null, purchaseId: order._id, razorpayOrderId: razorpay_order_id, razorpayPaymentId: razorpay_payment_id, lastValidatedAt: paidAt } },
+      { userId: updatedOrder.userId, productId: item.productId },
+      { $set: { status: 'active', activatedAt: paidAt, expiresAt: null, purchaseId: updatedOrder._id, razorpayOrderId: razorpay_order_id, razorpayPaymentId: razorpay_payment_id, lastValidatedAt: paidAt } },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
   }));
 
-  return res.json({ message: 'Payment verified and application license activated', status: order.status, licenseActivated: true });
+  return res.json({ message: 'Payment verified and application license activated', status: updatedOrder.status, licenseActivated: true });
 };

@@ -23,6 +23,7 @@ const licenseSchema = new mongoose.Schema({
   default: null,
 },
   deviceActivatedAt: { type: Date, default: null },
+  lastTransferredAt: { type: Date, default: null },
   lastValidatedAt: { type: Date, default: null },
 }, { timestamps: true });
 
