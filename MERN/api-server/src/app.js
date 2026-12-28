@@ -213,15 +213,25 @@ app.use("/api", router);
 
 app.use((err, req, res, next) => {
   const msg = err?.message || "";
+  const dbErrorNames = new Set([
+    "MongooseError",
+    "MongoNetworkError",
+    "MongoNetworkTimeoutError",
+    "MongoServerSelectionError",
+    "MongoNotConnectedError",
+    "MongoTimeoutError",
+    "MongoTopologyClosedError",
+    "MongoParseError",
+    "MongoExpiredSessionError",
+  ]);
   if (
-    err?.name === "MongooseError" ||
-    err?.name === "MongoNetworkError" ||
-    err?.name === "MongoServerSelectionError" ||
-    err?.name === "MongoNotConnectedError" ||
+    dbErrorNames.has(err?.name) ||
     msg.includes("buffering timed out") ||
-    msg.includes("before initial connection is complete")
+    msg.includes("before initial connection is complete") ||
+    msg.includes("Client must be connected") ||
+    msg.includes("ECONNREFUSED")
   ) {
-    logger.warn({ path: req.path }, "Database offline — returning fallback response");
+    logger.warn({ path: req.path, err: msg }, "Database offline — returning fallback response");
     if (req.method === "GET") {
       return res.json(req.path.endsWith("s") || req.path.endsWith("s/") ? [] : {});
     }

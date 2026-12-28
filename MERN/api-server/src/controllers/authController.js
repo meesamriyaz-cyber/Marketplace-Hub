@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { User } from '../models/User.js';
 import { CLEAR_COOKIE_OPTIONS, SESSION_COOKIE_OPTIONS, getJwtSecret } from '../middlewares/security.js';
+import { logger } from '../lib/logger.js';
 
 const SALT_ROUNDS = 12;
 const TRIAL_DAYS = 7;
@@ -43,7 +44,12 @@ export const register = async (req, res, next) => {
     const token = generateToken(user);
     res.cookie('token', token, SESSION_COOKIE_OPTIONS);
     return res.status(201).json({ user: serializeUser(user), token });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (err?.code === 11000) {
+      return res.status(409).json({ error: 'Email already registered' });
+    }
+    next(err);
+  }
 };
 
 export const login = async (req, res, next) => {
@@ -54,11 +60,19 @@ export const login = async (req, res, next) => {
     }
     const normalizedEmail = email.toLowerCase().trim();
     const user = await User.findOne({ email: normalizedEmail });
-    if (!user) return res.status(401).json({ error: 'Invalid email or password' });
+    if (!user || typeof user.passwordHash !== 'string' || !user.passwordHash) {
+      return res.status(401).json({ error: 'Invalid email or password' });
+    }
     const valid = await bcrypt.compare(password, user.passwordHash);
     if (!valid) return res.status(401).json({ error: 'Invalid email or password' });
     if (!user.isActive) return res.status(403).json({ error: 'Account is inactive' });
-    if (ensureTrial(user)) await user.save();
+    if (ensureTrial(user)) {
+      try {
+        await User.updateOne({ _id: user._id }, { $set: { trial: user.trial } });
+      } catch (trialErr) {
+        logger.warn({ err: trialErr?.message, userId: user._id?.toString() }, 'Failed to persist trial window on login');
+      }
+    }
     const token = generateToken(user);
     res.cookie('token', token, SESSION_COOKIE_OPTIONS);
     return res.json({ user: serializeUser(user), token });
