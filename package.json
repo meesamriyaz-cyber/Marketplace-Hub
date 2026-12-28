@@ -20,12 +20,12 @@
     "MERN/app-marketplace"
   ],
   "scripts": {
-    "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
-    "dev:server": "npm run dev --workspace=MERN/api-server",
-    "dev:client": "npm run dev --workspace=MERN/app-marketplace",
-    "build": "npm run build --workspace=MERN/app-marketplace",
+    "dev": "npm --prefix MERN/app-marketplace run build && npm --prefix MERN/api-server run start",
+    "dev:server": "npm --prefix MERN/api-server run dev",
+    "dev:client": "npm --prefix MERN/app-marketplace run dev",
+    "build": "npm --prefix MERN/app-marketplace run build",
     "install:all": "npm install",
-    "start": "npm run build --workspace=MERN/app-marketplace && npm run start --workspace=MERN/api-server"
+    "start": "npm --prefix MERN/app-marketplace run build && npm --prefix MERN/api-server run start"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"
