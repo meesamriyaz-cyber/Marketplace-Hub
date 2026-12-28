@@ -59,7 +59,7 @@ export default function Orders() {
                  <div className="mt-1 text-sm text-muted-foreground">{new Date(order.createdAt).toLocaleDateString()}</div>
                 </div>
                 <div className="flex items-center gap-4">
-                  <span className={`rounded-full px-3 py-1 text-[10px] font-semibold uppercase tracking-[.12em] ${order.status === 'paid' ? 'bg-[#a9d0b8]/10 text-[#a9d0b8]' : 'bg-[#f1c977]/10 text-[#f1c977]'}`}>{order.status}</span>
+                  <span className={`rounded-full px-3 py-1 text-[10px] font-semibold uppercase tracking-[.12em] ${order.status === 'paid' ? 'bg-[#a9d0b8]/10 text-[#a9d0b8]' : order.status === 'cancelled' ? 'bg-red-500/15 text-red-400' : 'bg-[#f1c977]/10 text-[#f1c977]'}`}>{order.status}</span>
                   <span className="mono text-sm text-[#e9c878]">₹{Number(order.total || 0).toLocaleString('en-IN')}</span>
                 </div>
               </div>

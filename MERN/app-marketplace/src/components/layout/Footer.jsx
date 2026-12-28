@@ -30,13 +30,22 @@ const COLUMNS = [
       { label: 'Create account', href: '/register' },
     ],
   },
+  {
+    heading: 'Policies',
+    links: [
+      { label: 'Privacy policy', href: '/privacy' },
+      { label: 'Terms of service', href: '/terms' },
+      { label: 'Refunds & cancellations', href: '/refunds' },
+      { label: 'Digital delivery', href: '/delivery' },
+    ],
+  },
 ];
 
 export default function Footer() {
   return (
     <footer id="footer" className="site-footer">
       <div className="section-container py-14">
-        <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-[1.3fr_0.85fr_0.85fr_1fr]">
+        <div className="grid gap-10 sm:grid-cols-2 lg:grid-cols-[1.25fr_0.75fr_0.75fr_0.9fr_0.95fr]">
           <div>
             <AppMark />
             <p className="mt-4 max-w-xs text-[13px] leading-6 text-neutral-500">
